@@ -1,0 +1,141 @@
+name: Refresh profile cards
+
+on:
+  schedule:
+    - cron: '17 21 * * *' # 06:17 JST daily
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/profile-cards.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: profile-cards-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out profile repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Generate activity statistics
+        id: stats
+        continue-on-error: true
+        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2
+        with:
+          card: stats
+          options: 'username=${{ github.repository_owner }}&show_icons=true&locale=en'
+          path: .profile-card-staging/stats.svg
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_error: 'true'
+
+      - name: Generate language statistics
+        id: languages
+        continue-on-error: true
+        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2
+        with:
+          card: top-langs
+          options: 'username=${{ github.repository_owner }}&layout=compact&card_width=350&theme=dracula'
+          path: .profile-card-staging/top-langs.svg
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fail_on_error: 'true'
+
+      - name: Generate contribution summary
+        id: summary
+        continue-on-error: true
+        uses: vn7n24fzkq/github-profile-summary-cards@7022eb6bd48de38b092f54110a8ff8185f2ac4a1 # release
+        env:
+          # Upstream recommends a public-read PAT if the built-in token cannot fetch data.
+          GITHUB_TOKEN: ${{ secrets.SUMMARY_GITHUB_TOKEN || secrets.GITHUB_TOKEN }}
+        with:
+          USERNAME: ${{ github.repository_owner }}
+          BRANCH_NAME: main
+          TIME_ZONE: Asia/Tokyo
+          AUTO_PUSH: 'false'
+          THEME: dracula
+
+      - name: Validate and publish available cards
+        id: publish
+        shell: bash
+        env:
+          STATS_OUTCOME: ${{ steps.stats.outcome }}
+          LANGUAGES_OUTCOME: ${{ steps.languages.outcome }}
+          SUMMARY_OUTCOME: ${{ steps.summary.outcome }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import shutil
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          cards = [
+              ('STATS_OUTCOME', '.profile-card-staging/stats.svg', 'stats.svg',
+               'https://github-readme-stats.vercel.app/api?username=162348&show_icons=true&locale=en'),
+              ('LANGUAGES_OUTCOME', '.profile-card-staging/top-langs.svg', 'top-langs.svg',
+               'https://github-readme-stats.vercel.app/api/top-langs/?username=162348&layout=compact&card_width=350&theme=dracula'),
+              ('SUMMARY_OUTCOME', 'profile-summary-card-output/dracula/0-profile-details.svg', 'profile-details.svg',
+               'https://github-profile-summary-cards.vercel.app/api/cards/profile-details?username=162348&layout=compact&theme=dracula'),
+          ]
+          readme = Path('README.md')
+          before = readme.read_text(encoding='utf-8')
+          after = before
+          Path('profile').mkdir(exist_ok=True)
+          failed = []
+          for outcome, source, filename, old_url in cards:
+              src = Path(source)
+              try:
+                  if os.environ[outcome] != 'success':
+                      raise ValueError('generator failed')
+                  root = ET.parse(src).getroot()
+                  if root.tag not in ('svg', '{http://www.w3.org/2000/svg}svg'):
+                      raise ValueError('not an SVG document')
+                  svg_text = ' '.join(root.itertext()).lower()
+                  if any(marker in svg_text for marker in (
+                      'something went wrong', 'failed to generate', 'rate limit',
+                      'bad credentials', 'resource not accessible', 'error fetching',
+                      'error while fetching', 'user not found', 'internal server error',
+                  )):
+                      raise ValueError('SVG appears to be an error card')
+                  dest = Path('profile') / filename
+                  shutil.copyfile(src, dest)
+                  after = after.replace(f'src="{old_url}"', f'src="./profile/{filename}"')
+                  print(f'Validated {filename}')
+              except (OSError, ET.ParseError, ValueError) as exc:
+                  failed.append(filename)
+                  print(f'::warning::{filename}: {exc}; previous card and reference retained')
+          if after != before:
+              readme.write_text(after, encoding='utf-8')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('failed=' + ','.join(failed) + '\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md
+          for file in profile/stats.svg profile/top-langs.svg profile/profile-details.svg; do
+            if test -f "$file"; then git add -- "$file"; fi
+          done
+          if git diff --cached --quiet; then
+            echo 'No changes to publish.'
+            exit 0
+          fi
+          git commit -m 'Refresh profile cards'
+          # If another workflow updated the blog list, rebase without force-pushing.
+          git push origin HEAD:main || {
+            git pull --rebase origin main
+            git push origin HEAD:main
+          }
+
+      - name: Report unsuccessful cards
+        if: steps.publish.outputs.failed != ''
+        env:
+          FAILED: ${{ steps.publish.outputs.failed }}
+        run: |
+          echo "::error::Some cards could not be refreshed: $FAILED. Valid cards were published; previous copies of failed cards were kept."
+          exit 1
