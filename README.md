@@ -16,14 +16,14 @@ Hirofumi Shiba researches in Bayesian Computation.
 </p>
 -->
 <p align="left">
-  <img src="https://github-profile-summary-cards.vercel.app/api/cards/profile-details?username=162348&layout=compact&theme=dracula" alt="GitHub Contributions" style="height: 145px;" />
-  <img src="https://github-readme-stats.vercel.app/api/top-langs/?username=162348&layout=compact&card_width=350&theme=dracula" alt="Top Languages (alt)" style="height: 145px;" />
+  <img src="./profile/profile-details.svg" alt="GitHub Contributions" style="height: 145px;" />
+  <img src="./profile/top-langs.svg" alt="Top Languages (alt)" style="height: 145px;" />
 </p>
 
 
 <h2>Latest Blog Posts</h2>
 
-<p><img align="right" width="49%" src="https://github-readme-stats.vercel.app/api?username=162348&show_icons=true&locale=en" alt="162348 (alt)" /></p>
+<p><img align="right" width="49%" src="./profile/stats.svg" alt="162348 (alt)" /></p>
 
 <!-- BLOG-POST-LIST:START -->
 - [動き出す PDMP](https://162348.github.io/posts/2025/PDMP/Emergence.html)
